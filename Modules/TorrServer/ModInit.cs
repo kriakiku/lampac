@@ -37,6 +37,8 @@ public class ModInit : IModuleLoaded
 
     static volatile bool _sleeping;
 
+    static volatile bool _ready;
+
     static volatile bool _wakeOnEcho;
 
     static readonly SemaphoreSlim _wakeSignal = new(0, 1);
@@ -115,6 +117,7 @@ public class ModInit : IModuleLoaded
                 return false;
 
             _sleeping = true;
+            _ready = false;
 
             var p = tsprocess;
             tsprocess = null;
@@ -149,13 +152,13 @@ public class ModInit : IModuleLoaded
 
         Interlocked.Exchange(ref _lastActivityUtcTicks, DateTimeOffset.UtcNow.Ticks);
 
-        if (!_sleeping && IsProcessRunning)
+        if (!_sleeping && _ready && IsProcessRunning)
             return true;
 
         await _stateLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (!_sleeping && IsProcessRunning)
+            if (!_sleeping && _ready && IsProcessRunning)
                 return true;
 
             _sleeping = false;
@@ -182,6 +185,7 @@ public class ModInit : IModuleLoaded
                     string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(body))
                         CachedEcho = body;
+                    _ready = true;
                     return true;
                 }
             }
@@ -191,7 +195,7 @@ public class ModInit : IModuleLoaded
             catch { break; }
         }
 
-        return IsProcessRunning;
+        return _ready && IsProcessRunning;
     }
 
     static long? TryGetMemoryBytes()
@@ -437,6 +441,7 @@ public class ModInit : IModuleLoaded
 
                 try
                 {
+                    _ready = false;
                     var proc = new Process();
                     proc.StartInfo.UseShellExecute = false;
                     proc.StartInfo.RedirectStandardOutput = true;
@@ -458,6 +463,10 @@ public class ModInit : IModuleLoaded
                 {
                     Log.Error(ex, "CatchId={CatchId}", "id_7p35pgty");
                 }
+                finally
+                {
+                    _ready = false;
+                }
 
                 if (_sleeping || IsShutdown)
                     continue;
@@ -475,6 +484,7 @@ public class ModInit : IModuleLoaded
         {
             IsShutdown = true;
             _sleeping = false;
+            _ready = false;
             if (_wakeSignal.CurrentCount == 0)
                 _wakeSignal.Release();
             tsprocess?.Kill(true);
